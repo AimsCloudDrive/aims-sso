@@ -1,7 +1,14 @@
 export type SsoUser = {
   sub: string;
+  username: string;
   email: string;
   name: string;
+};
+
+export type AppItem = {
+  id: string;
+  name: string;
+  home_url: string;
 };
 
 type AuthPayload = {
@@ -32,17 +39,20 @@ export const api = {
   me() {
     return request<AuthPayload>("/auth/me");
   },
-  login(email: string, password: string) {
+  login(account: string, password: string) {
     return request<AuthPayload>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ account, password }),
     });
   },
-  register(email: string, password: string, name: string) {
+  register(username: string, email: string, password: string, name: string) {
     return request<AuthPayload>("/auth/register", {
       method: "POST",
-      body: JSON.stringify({ email, password, name }),
+      body: JSON.stringify({ username, email, password, name }),
     });
+  },
+  apps() {
+    return request<AppItem[]>("/apps");
   },
   logout() {
     return request<{ ok: boolean }>("/auth/logout", { method: "POST" });

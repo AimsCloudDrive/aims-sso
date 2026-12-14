@@ -75,6 +75,8 @@ pub struct Claims {
     pub iss: String,
     pub aud: String,
     pub sub: String,
+    #[serde(default)]
+    pub username: String,
     pub email: String,
     pub name: String,
     pub iat: i64,
@@ -88,6 +90,7 @@ pub fn issue_access_token(secret: &str, client_id: &str, user: &crate::models::U
         iss: ISSUER.to_string(),
         aud: client_id.to_string(),
         sub: user.id.clone(),
+        username: user.username.clone(),
         email: user.email.clone(),
         name: user.name.clone(),
         iat: issued_at,

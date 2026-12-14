@@ -51,7 +51,8 @@ fn build_router(state: AppState) -> Router {
         .route("/auth/register", post(routes::auth::register))
         .route("/auth/login", post(routes::auth::login))
         .route("/auth/logout", post(routes::auth::logout))
-        .route("/auth/me", get(routes::auth::me));
+        .route("/auth/me", get(routes::auth::me))
+        .route("/apps", get(routes::apps::list));
 
     let static_dir = state.cfg.static_dir.clone();
     let index_file = format!("{static_dir}/index.html");
@@ -77,6 +78,15 @@ async fn ensure_indexes(db: &Database) -> anyhow::Result<()> {
             IndexModel::builder()
                 .keys(doc! { "email": 1 })
                 .options(IndexOptions::builder().unique(true).build())
+                .build(),
+        )
+        .await?;
+
+    db.collection::<User>("users")
+        .create_index(
+            IndexModel::builder()
+                .keys(doc! { "username": 1 })
+                .options(IndexOptions::builder().unique(true).sparse(true).build())
                 .build(),
         )
         .await?;
@@ -110,22 +120,22 @@ async fn seed_client(cfg: &Config, db: &Database) -> anyhow::Result<()> {
                 name: cfg.seed_client_id.clone(),
                 secret_hash,
                 redirect_uris: cfg.seed_redirect_uris.clone(),
+                home_url: cfg.seed_client_home_url.clone(),
                 created_at: now_ms(),
             };
             clients.insert_one(&client).await?;
             tracing::info!(client_id = %cfg.seed_client_id, "已写入接入方");
         }
         Some(_) => {
+            let mut set = doc! {
+                "secret_hash": secret_hash,
+                "redirect_uris": &cfg.seed_redirect_uris,
+            };
+            if let Some(home_url) = &cfg.seed_client_home_url {
+                set.insert("home_url", home_url.clone());
+            }
             clients
-                .update_one(
-                    doc! { "_id": &cfg.seed_client_id },
-                    doc! {
-                        "$set": {
-                            "secret_hash": secret_hash,
-                            "redirect_uris": &cfg.seed_redirect_uris,
-                        }
-                    },
-                )
+                .update_one(doc! { "_id": &cfg.seed_client_id }, doc! { "$set": set })
                 .await?;
             tracing::info!(client_id = %cfg.seed_client_id, "已更新接入方配置");
         }

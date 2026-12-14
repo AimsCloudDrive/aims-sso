@@ -206,6 +206,7 @@ pub async fn userinfo(
         .ok_or(ApiError::Unauthorized)?;
     Ok(Json(UserView {
         sub: claims.sub,
+        username: claims.username,
         email: claims.email,
         name: claims.name,
     }))

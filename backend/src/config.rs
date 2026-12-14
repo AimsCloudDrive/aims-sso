@@ -14,6 +14,7 @@ pub struct Config {
     pub seed_client_id: String,
     pub seed_client_secret: String,
     pub seed_redirect_uris: Vec<String>,
+    pub seed_client_home_url: Option<String>,
 }
 
 fn required(name: &str) -> Result<String> {
@@ -57,6 +58,10 @@ impl Config {
             seed_client_id: optional("SEED_CLIENT_ID", ""),
             seed_client_secret: optional("SEED_CLIENT_SECRET", ""),
             seed_redirect_uris: redirect_uris,
+            seed_client_home_url: env::var("SEED_CLIENT_HOME_URL")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
         })
     }
 }

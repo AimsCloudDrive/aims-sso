@@ -8,6 +8,8 @@ pub fn now_ms() -> i64 {
 pub struct User {
     #[serde(rename = "_id")]
     pub id: String,
+    #[serde(default)]
+    pub username: String,
     pub email: String,
     pub name: String,
     pub password_hash: String,
@@ -43,12 +45,16 @@ pub struct OAuthClient {
     pub name: String,
     pub secret_hash: String,
     pub redirect_uris: Vec<String>,
+    /// 应用入口地址，门户登录后点击应用直接跳转于此。
+    #[serde(default)]
+    pub home_url: Option<String>,
     pub created_at: i64,
 }
 
 #[derive(Debug, Serialize)]
 pub struct UserView {
     pub sub: String,
+    pub username: String,
     pub email: String,
     pub name: String,
 }
@@ -57,6 +63,7 @@ impl From<&User> for UserView {
     fn from(user: &User) -> Self {
         Self {
             sub: user.id.clone(),
+            username: user.username.clone(),
             email: user.email.clone(),
             name: user.name.clone(),
         }
@@ -65,6 +72,7 @@ impl From<&User> for UserView {
 
 #[derive(Debug, Deserialize)]
 pub struct RegisterInput {
+    pub username: Option<String>,
     pub email: String,
     pub password: String,
     pub name: Option<String>,
@@ -72,8 +80,17 @@ pub struct RegisterInput {
 
 #[derive(Debug, Deserialize)]
 pub struct LoginInput {
-    pub email: String,
+    /// 支持邮箱或账号，`email` 为兼容旧前端的别名。
+    #[serde(alias = "email")]
+    pub account: String,
     pub password: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AppItem {
+    pub id: String,
+    pub name: String,
+    pub home_url: String,
 }
 
 #[derive(Debug, Deserialize)]

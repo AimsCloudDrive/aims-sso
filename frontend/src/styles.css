@@ -231,3 +231,79 @@ button.link {
 .footnote {
   text-align: center;
 }
+
+.card.wide {
+  max-width: 480px;
+}
+
+.apps {
+  display: grid;
+  gap: 10px;
+}
+
+.apps h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.app-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.app-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.app-item:hover {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.app-avatar {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--brand);
+  color: #fff;
+  font-weight: 600;
+}
+
+.app-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.app-meta strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.app-meta .small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-arrow {
+  margin-left: auto;
+  color: var(--muted);
+}

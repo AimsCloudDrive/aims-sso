@@ -18,6 +18,20 @@ fn valid_email(email: &str) -> bool {
     email.len() >= 5 && email.contains('@') && !email.starts_with('@') && !email.ends_with('@')
 }
 
+fn username_issue(username: &str) -> Option<&'static str> {
+    let length = username.chars().count();
+    if !(3..=32).contains(&length) {
+        return Some("账号长度需为 3-32 位");
+    }
+    if !username
+        .chars()
+        .all(|c| c.is_alphanumeric() || c == '_')
+    {
+        return Some("账号仅支持字母、数字、下划线或中文");
+    }
+    None
+}
+
 fn password_issue(password: &str) -> Option<&'static str> {
     let length = password.chars().count();
     if !(8..=64).contains(&length) {
@@ -40,6 +54,15 @@ pub async fn register(
     if !valid_email(&email) {
         return Err(ApiError::BadRequest("邮箱格式不正确".to_string()));
     }
+    let username = input
+        .username
+        .as_deref()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ApiError::BadRequest("请填写账号".to_string()))?;
+    if let Some(issue) = username_issue(&username) {
+        return Err(ApiError::BadRequest(issue.to_string()));
+    }
     if let Some(issue) = password_issue(&input.password) {
         return Err(ApiError::BadRequest(issue.to_string()));
     }
@@ -48,12 +71,19 @@ pub async fn register(
     if users.find_one(doc! { "email": &email }).await?.is_some() {
         return Err(ApiError::Conflict("该邮箱已注册".to_string()));
     }
+    if users
+        .find_one(doc! { "username": &username })
+        .await?
+        .is_some()
+    {
+        return Err(ApiError::Conflict("该账号已被占用".to_string()));
+    }
 
     let name = input
         .name
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| email.split('@').next().unwrap_or("用户").to_string());
+        .unwrap_or_else(|| username.clone());
 
     let password = input.password;
     let password_hash = tokio::task::spawn_blocking(move || security::hash_password(&password))
@@ -63,6 +93,7 @@ pub async fn register(
 
     let user = User {
         id: uuid::Uuid::new_v4().to_string(),
+        username,
         email: email.clone(),
         name,
         password_hash,
@@ -83,10 +114,15 @@ pub async fn login(
     State(state): State<AppState>,
     Json(input): Json<LoginInput>,
 ) -> Result<Response, ApiError> {
-    let email = normalize_email(&input.email);
+    let account = input.account.trim().to_string();
     let users: Collection<User> = state.db.collection("users");
+    let filter = if account.contains('@') {
+        doc! { "email": normalize_email(&account) }
+    } else {
+        doc! { "username": &account }
+    };
     let user = users
-        .find_one(doc! { "email": &email })
+        .find_one(filter)
         .await?
         .ok_or(ApiError::Unauthorized)?;
 
