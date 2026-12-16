@@ -22,6 +22,213 @@ function safeReturnTo(raw: string | null): string {
   return "/account";
 }
 
+function hostOf(url: string) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+function shortId(value: string) {
+  return value.length > 14 ? `${value.slice(0, 10)}…` : value;
+}
+
+const ICON_TONES = ["i-blue", "i-purple", "i-pink", "i-green", "i-orange", "i-teal"];
+
+function Wallpaper() {
+  return (
+    <div className="wallpaper" aria-hidden="true">
+      <span className="blob b1" />
+      <span className="blob b2" />
+      <span className="blob b3" />
+      <span className="blob b4" />
+      <span className="noise" />
+    </div>
+  );
+}
+
+function Mark() {
+  return (
+    <span className="mark" aria-hidden="true">
+      A
+    </span>
+  );
+}
+
+function Boot() {
+  return (
+    <div className="boot">
+      <Wallpaper />
+      <span className="boot-pill glass mono">
+        <span className="dot" />
+        正在校验会话 / AUTHENTICATING
+      </span>
+    </div>
+  );
+}
+
+type PortalProps = {
+  user: SsoUser;
+  apps: AppItem[];
+  busy: boolean;
+  onLogout: () => void;
+};
+
+function Portal({ user, apps, busy, onLogout }: PortalProps) {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const clock = now.toLocaleTimeString("zh-CN", { hour12: false });
+  const dateLabel = now.toLocaleDateString("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const displayName = user.name || user.username || "AIMS 用户";
+  const initial = displayName.slice(0, 1).toUpperCase();
+
+  return (
+    <div className="portal">
+      <Wallpaper />
+
+      <header className="topbar glass">
+        <a className="brand" href="/account">
+          <Mark />
+          <span className="brand-text">
+            <strong>AIMS</strong>
+            <small>AIMS 系列应用入口</small>
+          </span>
+        </a>
+        <span className="status-pill">
+          <span className="dot" />
+          会话有效
+        </span>
+        <div className="topbar-user">
+          <span className="user">
+            <span className="avatar">{initial}</span>
+            <span className="who">
+              <strong>{displayName}</strong>
+              <small>{user.email}</small>
+            </span>
+          </span>
+          <button className="glass-btn" type="button" onClick={onLogout} disabled={busy}>
+            {busy ? "退出中…" : "退出"}
+          </button>
+        </div>
+      </header>
+
+      <main className="stage">
+        <section className="hero">
+          <div className="hero-copy">
+            <span className="badge glass">
+              <span className="dot" />
+              AIMS Series · Unified Portal
+            </span>
+            <h1>
+              AIMS 统一门户
+              <span className="grad">系列应用，一处直达。</span>
+            </h1>
+            <p className="lede">
+              AIMS 统一门户为控制台、数据洞察、工单、知识库、监控等系列应用提供统一入口。
+              登录一次即可进入全部已授权应用，无需重复输入密码。
+            </p>
+          </div>
+
+          <aside className="profile glass">
+            <div className="profile-head">
+              <span>当前账户 / ACCOUNT</span>
+              <span>NO.001</span>
+            </div>
+            <div className="person">
+              <span className="avatar xl">{initial}</span>
+              <div>
+                <h2>{displayName}</h2>
+                <p>{user.username ? `@${user.username}` : "统一账户"}</p>
+              </div>
+            </div>
+            <dl className="facts">
+              <div>
+                <dt>邮箱</dt>
+                <dd>{user.email}</dd>
+              </div>
+              <div>
+                <dt>账户 ID</dt>
+                <dd className="mono">{shortId(user.sub)}</dd>
+              </div>
+              <div>
+                <dt>登录日期</dt>
+                <dd className="mono">{dateLabel}</dd>
+              </div>
+            </dl>
+            <span className="verified">
+              <span className="dot" />
+              已认证会话
+            </span>
+          </aside>
+        </section>
+
+        <div className="statbar glass">
+          <div className="stat">
+            <strong>{String(apps.length).padStart(2, "0")}</strong>
+            <span>可访问应用</span>
+          </div>
+          <div className="stat">
+            <strong>{clock}</strong>
+            <span>本地时间</span>
+          </div>
+          <div className="stat">
+            <strong>SSO</strong>
+            <span>登录方式</span>
+          </div>
+        </div>
+
+        <section className="apps">
+          <header className="section-head">
+            <h2>我的应用</h2>
+            <span className="count glass">{String(apps.length).padStart(2, "0")}</span>
+            <span className="usage">点击卡片进入对应应用 →</span>
+          </header>
+
+          {apps.length === 0 ? (
+            <div className="empty glass">
+              <span>暂无可访问的应用</span>
+              <span className="muted small">请联系管理员为此账户授权应用。</span>
+            </div>
+          ) : (
+            <div className="app-grid">
+              {apps.map((app, index) => (
+                <button
+                  key={app.id}
+                  type="button"
+                  className="app glass"
+                  onClick={() => window.location.assign(app.home_url)}
+                >
+                  <span className={`app-icon ${ICON_TONES[index % ICON_TONES.length]}`}>
+                    {app.name.slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="app-name">{app.name}</span>
+                  <span className="app-host">{hostOf(app.home_url)}</span>
+                  <span className="app-go">↗</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <footer className="foot">
+          <span>AIMS 统一门户 · 系列应用统一登录</span>
+          <span>© {new Date().getFullYear()} AIMS</span>
+        </footer>
+      </main>
+    </div>
+  );
+}
+
 export default function App() {
   const [page] = useState<Page>(resolvePage);
   const [returnTo] = useState(() =>
@@ -100,169 +307,163 @@ export default function App() {
   }
 
   if (page === "account") {
-    if (checking) {
-      return <div className="center muted">正在加载账户信息…</div>;
-    }
-    if (!user) {
-      return null;
-    }
-    return (
-      <div className="center">
-        <div className="card wide">
-          <div className="brand">
-            <span className="mark">A</span>
-            <div>
-              <h1>AIMS 统一账户</h1>
-              <p className="muted small">已登录，点击下方应用直接进入</p>
-            </div>
-          </div>
-          <dl className="profile">
-            <div>
-              <dt>账号</dt>
-              <dd>{user.username || "-"}</dd>
-            </div>
-            <div>
-              <dt>昵称</dt>
-              <dd>{user.name || "-"}</dd>
-            </div>
-            <div>
-              <dt>邮箱</dt>
-              <dd>{user.email}</dd>
-            </div>
-          </dl>
-
-          <div className="apps">
-            <h2>我的应用</h2>
-            {apps.length === 0 ? (
-              <p className="muted small">暂无可访问的应用</p>
-            ) : (
-              <ul className="app-list">
-                {apps.map((app) => (
-                  <li key={app.id}>
-                    <button
-                      type="button"
-                      className="app-item"
-                      onClick={() => window.location.assign(app.home_url)}
-                    >
-                      <span className="app-avatar">{app.name.slice(0, 1).toUpperCase()}</span>
-                      <span className="app-meta">
-                        <strong>{app.name}</strong>
-                        <span className="muted small">{app.home_url}</span>
-                      </span>
-                      <span className="app-arrow">→</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <button className="danger" type="button" onClick={handleLogout} disabled={busy}>
-            {busy ? "正在退出…" : "退出登录"}
-          </button>
-        </div>
-      </div>
-    );
+    if (checking) return <Boot />;
+    if (!user) return null;
+    return <Portal user={user} apps={apps} busy={busy} onLogout={handleLogout} />;
   }
 
   const isRegister = mode === "register";
+
   return (
-    <div className="center">
-      <div className="card">
-        <div className="brand">
-          <span className="mark">A</span>
-          <div>
-            <h1>统一登录</h1>
-            <p className="muted small">一个账号，访问所有 AIMS 应用</p>
+    <div className="auth">
+      <Wallpaper />
+
+      <div className="auth-inner">
+        <a className="brand" href="/login">
+          <Mark />
+          <span className="brand-text">
+            <strong>AIMS</strong>
+            <small>AIMS 系列应用统一登录</small>
+          </span>
+        </a>
+
+        <span className="badge glass">
+          <span className="dot" />
+          AIMS Unified Portal
+        </span>
+        <h1>
+          登录 <span className="grad inline">AIMS 统一门户</span>
+        </h1>
+        <p className="auth-sub">
+          使用 AIMS 账号登录，即可访问控制台、数据洞察、工单、知识库等系列应用，无需重复输入密码。
+        </p>
+
+        <div className="auth-card glass">
+          <div className="segmented" data-mode={mode} role="tablist" aria-label="登录或注册">
+            <span className="thumb" />
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isRegister}
+              className={isRegister ? "" : "on"}
+              onClick={() => {
+                setMode("login");
+                setError("");
+              }}
+            >
+              登录
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isRegister}
+              className={isRegister ? "on" : ""}
+              onClick={() => {
+                setMode("register");
+                setError("");
+              }}
+            >
+              注册
+            </button>
           </div>
-        </div>
 
-        {returnTo !== "/account" && (
-          <div className="hint">登录后将自动返回发起登录的应用</div>
-        )}
-        {error && <div className="alert">{error}</div>}
+          <header className="auth-head">
+            <h2>{isRegister ? "创建统一账户" : "欢迎回来"}</h2>
+            <p>
+              {isRegister ? "注册后即可访问所有已授权应用" : "使用账号或邮箱登录统一门户"}
+            </p>
+          </header>
 
-        <form onSubmit={handleSubmit}>
-          {isRegister ? (
-            <>
+          {returnTo !== "/account" && (
+            <div className="note">登录后将自动返回发起登录的应用</div>
+          )}
+          {error && <div className="alert">{error}</div>}
+
+          <form onSubmit={handleSubmit}>
+            {isRegister ? (
+              <>
+                <label>
+                  账号
+                  <input
+                    type="text"
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                    placeholder="3-32 位，字母 / 数字 / 下划线 / 中文"
+                    autoComplete="username"
+                    minLength={3}
+                    maxLength={32}
+                    required
+                  />
+                </label>
+                <label>
+                  邮箱
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    placeholder="you@example.com"
+                    autoComplete="email"
+                    required
+                  />
+                </label>
+                <label>
+                  昵称（可选）
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    placeholder="怎么称呼你"
+                    maxLength={32}
+                  />
+                </label>
+              </>
+            ) : (
               <label>
-                账号
+                邮箱 / 账号
                 <input
                   type="text"
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                  placeholder="3-32 位，字母/数字/下划线/中文"
+                  value={account}
+                  onChange={(event) => setAccount(event.target.value)}
+                  placeholder="邮箱或账号"
                   autoComplete="username"
-                  minLength={3}
-                  maxLength={32}
                   required
                 />
               </label>
-              <label>
-                邮箱
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  placeholder="you@example.com"
-                  autoComplete="email"
-                  required
-                />
-              </label>
-              <label>
-                昵称（可选）
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder="怎么称呼你"
-                  maxLength={32}
-                />
-              </label>
-            </>
-          ) : (
+            )}
             <label>
-              邮箱 / 账号
+              密码
               <input
-                type="text"
-                value={account}
-                onChange={(event) => setAccount(event.target.value)}
-                placeholder="邮箱或账号"
-                autoComplete="username"
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder={isRegister ? "至少 8 位，包含字母与数字" : "请输入密码"}
+                autoComplete={isRegister ? "new-password" : "current-password"}
+                minLength={8}
+                maxLength={64}
                 required
               />
             </label>
-          )}
-          <label>
-            密码
-            <input
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder={isRegister ? "至少 8 位，包含字母与数字" : "请输入密码"}
-              autoComplete={isRegister ? "new-password" : "current-password"}
-              minLength={8}
-              maxLength={64}
-              required
-            />
-          </label>
-          <button type="submit" disabled={busy}>
-            {busy ? "处理中…" : isRegister ? "创建账号" : "登录"}
-          </button>
-        </form>
+            <button className="primary" type="submit" disabled={busy}>
+              {busy ? "处理中…" : isRegister ? "创建账号" : "登录"}
+            </button>
+          </form>
 
-        <button
-          type="button"
-          className="link"
-          onClick={() => {
-            setMode(isRegister ? "login" : "register");
-            setError("");
-          }}
-        >
-          {isRegister ? "已有账号？返回登录" : "还没有账号？立即注册"}
-        </button>
+          <p className="switch">
+            <span>{isRegister ? "已有账号？" : "还没有账号？"}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setMode(isRegister ? "login" : "register");
+                setError("");
+              }}
+            >
+              {isRegister ? "返回登录" : "立即注册"}
+            </button>
+          </p>
+        </div>
+
+        <p className="auth-foot">AIMS Unified Portal · {new Date().getFullYear()}</p>
       </div>
-      <p className="footnote muted small">AIMS SSO · 单点登录门户</p>
     </div>
   );
 }
