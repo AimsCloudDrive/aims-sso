@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api, type AppItem, type SsoUser } from "./api";
 
 type Page = "login" | "register" | "account";
@@ -28,10 +28,6 @@ function hostOf(url: string) {
   } catch {
     return url;
   }
-}
-
-function shortId(value: string) {
-  return value.length > 14 ? `${value.slice(0, 10)}…` : value;
 }
 
 const ICON_TONES = ["i-blue", "i-purple", "i-pink", "i-green", "i-orange", "i-teal"];
@@ -76,19 +72,58 @@ type PortalProps = {
 };
 
 function Portal({ user, apps, busy, onLogout }: PortalProps) {
-  const [now, setNow] = useState(() => new Date());
+  const listRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ y: number; top: number } | null>(null);
+  const [bar, setBar] = useState({ visible: false, height: 0, offset: 0 });
 
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(timer);
+  // 列表内容超出可视高度时，计算浮层滚动条的尺寸与位置
+  const syncBar = useCallback(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const { scrollTop, scrollHeight, clientHeight } = el;
+    if (scrollHeight <= clientHeight + 1) {
+      setBar((prev) => (prev.visible ? { visible: false, height: 0, offset: 0 } : prev));
+      return;
+    }
+    const height = Math.max(32, (clientHeight / scrollHeight) * clientHeight);
+    const offset = (scrollTop / (scrollHeight - clientHeight)) * (clientHeight - height);
+    setBar({ visible: true, height, offset });
   }, []);
 
-  const clock = now.toLocaleTimeString("zh-CN", { hour12: false });
-  const dateLabel = now.toLocaleDateString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    syncBar();
+    el.addEventListener("scroll", syncBar, { passive: true });
+    const observer = new ResizeObserver(syncBar);
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => {
+      el.removeEventListener("scroll", syncBar);
+      observer.disconnect();
+    };
+  }, [syncBar, apps.length]);
+
+  function handleThumbDown(event: React.PointerEvent<HTMLDivElement>) {
+    const el = listRef.current;
+    if (!el) return;
+    dragRef.current = { y: event.clientY, top: el.scrollTop };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function handleThumbMove(event: React.PointerEvent<HTMLDivElement>) {
+    const el = listRef.current;
+    const drag = dragRef.current;
+    if (!el || !drag) return;
+    const range = el.clientHeight - bar.height;
+    if (range <= 0) return;
+    el.scrollTop = drag.top + ((event.clientY - drag.y) / range) * (el.scrollHeight - el.clientHeight);
+  }
+
+  function handleThumbUp() {
+    dragRef.current = null;
+  }
+
   const displayName = user.name || user.username || "AIMS 用户";
   const initial = displayName.slice(0, 1).toUpperCase();
 
@@ -123,70 +158,6 @@ function Portal({ user, apps, busy, onLogout }: PortalProps) {
       </header>
 
       <main className="stage">
-        <section className="hero">
-          <div className="hero-copy">
-            <span className="badge glass">
-              <span className="dot" />
-              AIMS Series · Unified Portal
-            </span>
-            <h1>
-              AIMS 统一门户
-              <span className="grad">系列应用，一处直达。</span>
-            </h1>
-            <p className="lede">
-              AIMS 统一门户为控制台、数据洞察、工单、知识库、监控等系列应用提供统一入口。
-              登录一次即可进入全部已授权应用，无需重复输入密码。
-            </p>
-          </div>
-
-          <aside className="profile glass">
-            <div className="profile-head">
-              <span>当前账户 / ACCOUNT</span>
-              <span>NO.001</span>
-            </div>
-            <div className="person">
-              <span className="avatar xl">{initial}</span>
-              <div>
-                <h2>{displayName}</h2>
-                <p>{user.username ? `@${user.username}` : "统一账户"}</p>
-              </div>
-            </div>
-            <dl className="facts">
-              <div>
-                <dt>邮箱</dt>
-                <dd>{user.email}</dd>
-              </div>
-              <div>
-                <dt>账户 ID</dt>
-                <dd className="mono">{shortId(user.sub)}</dd>
-              </div>
-              <div>
-                <dt>登录日期</dt>
-                <dd className="mono">{dateLabel}</dd>
-              </div>
-            </dl>
-            <span className="verified">
-              <span className="dot" />
-              已认证会话
-            </span>
-          </aside>
-        </section>
-
-        <div className="statbar glass">
-          <div className="stat">
-            <strong>{String(apps.length).padStart(2, "0")}</strong>
-            <span>可访问应用</span>
-          </div>
-          <div className="stat">
-            <strong>{clock}</strong>
-            <span>本地时间</span>
-          </div>
-          <div className="stat">
-            <strong>SSO</strong>
-            <span>登录方式</span>
-          </div>
-        </div>
-
         <section className="apps">
           <header className="section-head">
             <h2>我的应用</h2>
@@ -194,30 +165,47 @@ function Portal({ user, apps, busy, onLogout }: PortalProps) {
             <span className="usage">点击卡片进入对应应用 →</span>
           </header>
 
-          {apps.length === 0 ? (
-            <div className="empty glass">
-              <span>暂无可访问的应用</span>
-              <span className="muted small">请联系管理员为此账户授权应用。</span>
+          <div className="app-scroll-wrap">
+            <div className="app-scroll" ref={listRef}>
+              {apps.length === 0 ? (
+                <div className="empty glass">
+                  <span>暂无可访问的应用</span>
+                  <span className="muted small">请联系管理员为此账户授权应用。</span>
+                </div>
+              ) : (
+                <div className="app-grid">
+                  {apps.map((app, index) => (
+                    <button
+                      key={app.id}
+                      type="button"
+                      className="app glass"
+                      onClick={() => window.location.assign(app.home_url)}
+                    >
+                      <span className={`app-icon ${ICON_TONES[index % ICON_TONES.length]}`}>
+                        {app.name.slice(0, 1).toUpperCase()}
+                      </span>
+                      <span className="app-name">{app.name}</span>
+                      <span className="app-host">{hostOf(app.home_url)}</span>
+                      <span className="app-go">↗</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-          ) : (
-            <div className="app-grid">
-              {apps.map((app, index) => (
-                <button
-                  key={app.id}
-                  type="button"
-                  className="app glass"
-                  onClick={() => window.location.assign(app.home_url)}
-                >
-                  <span className={`app-icon ${ICON_TONES[index % ICON_TONES.length]}`}>
-                    {app.name.slice(0, 1).toUpperCase()}
-                  </span>
-                  <span className="app-name">{app.name}</span>
-                  <span className="app-host">{hostOf(app.home_url)}</span>
-                  <span className="app-go">↗</span>
-                </button>
-              ))}
-            </div>
-          )}
+
+            {bar.visible && (
+              <div className="app-scrollbar" aria-hidden="true">
+                <div
+                  className="app-scrollbar-thumb"
+                  style={{ height: bar.height, transform: `translateY(${bar.offset}px)` }}
+                  onPointerDown={handleThumbDown}
+                  onPointerMove={handleThumbMove}
+                  onPointerUp={handleThumbUp}
+                  onPointerCancel={handleThumbUp}
+                />
+              </div>
+            )}
+          </div>
         </section>
 
         <footer className="foot">
@@ -276,6 +264,13 @@ export default function App() {
       cancelled = true;
     };
   }, [page]);
+
+  function switchMode(next: "login" | "register") {
+    setMode(next);
+    setError("");
+    // 登录与注册的密码规则不同，切换时清空已输入的密码
+    setPassword("");
+  }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -337,7 +332,9 @@ export default function App() {
         <p className="auth-sub">
           使用 AIMS 账号登录，即可访问控制台、数据洞察、工单、知识库等系列应用，无需重复输入密码。
         </p>
+      </div>
 
+      <div className="auth-panel">
         <div className="auth-card glass">
           <div className="segmented" data-mode={mode} role="tablist" aria-label="登录或注册">
             <span className="thumb" />
@@ -347,8 +344,7 @@ export default function App() {
               aria-selected={!isRegister}
               className={isRegister ? "" : "on"}
               onClick={() => {
-                setMode("login");
-                setError("");
+                switchMode("login");
               }}
             >
               登录
@@ -359,8 +355,7 @@ export default function App() {
               aria-selected={isRegister}
               className={isRegister ? "on" : ""}
               onClick={() => {
-                setMode("register");
-                setError("");
+                switchMode("register");
               }}
             >
               注册
@@ -453,8 +448,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                setMode(isRegister ? "login" : "register");
-                setError("");
+                switchMode(isRegister ? "login" : "register");
               }}
             >
               {isRegister ? "返回登录" : "立即注册"}
