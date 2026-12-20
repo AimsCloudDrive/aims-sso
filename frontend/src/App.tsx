@@ -1,5 +1,11 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { api, type AppItem, type SsoUser } from "./api";
+import {
+  api,
+  type AccessRequestItem,
+  type AppItem,
+  type AvailableAppItem,
+  type SsoUser,
+} from "./api";
 
 type Page = "login" | "register" | "account" | "forgot" | "password";
 
@@ -334,14 +340,122 @@ type PortalProps = {
   apps: AppItem[];
   busy: boolean;
   onLogout: () => void;
+  onUserChange: (user: SsoUser) => void;
 };
 
-function Portal({ user, apps, busy, onLogout }: PortalProps) {
+function Portal({ user, apps, busy, onLogout, onUserChange }: PortalProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ y: number; top: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [bar, setBar] = useState({ visible: false, height: 0, offset: 0 });
   const [menuOpen, setMenuOpen] = useState(false);
+  const [available, setAvailable] = useState<AvailableAppItem[]>([]);
+  const [requests, setRequests] = useState<AccessRequestItem[]>([]);
+  const [accessOpen, setAccessOpen] = useState(false);
+  const [accessError, setAccessError] = useState("");
+  const [accessNotice, setAccessNotice] = useState("");
+  const [workingId, setWorkingId] = useState("");
+  const [verifyOpen, setVerifyOpen] = useState(false);
+  const [verifyCode, setVerifyCode] = useState("");
+  const [verifyError, setVerifyError] = useState("");
+  const [verifyNotice, setVerifyNotice] = useState("");
+  const [verifyBusy, setVerifyBusy] = useState(false);
+
+  const loadAccess = useCallback(async () => {
+    try {
+      const [avail, reqs] = await Promise.all([api.availableApps(), api.myAccessRequests()]);
+      setAvailable(avail);
+      setRequests(reqs);
+    } catch {
+      // 申请信息加载失败不影响门户主流程
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAccess();
+  }, [loadAccess]);
+
+  async function requestAccess(appId: string) {
+    setWorkingId(appId);
+    setAccessError("");
+    setAccessNotice("");
+    try {
+      await api.createAccessRequest(appId);
+      setAccessNotice("申请已提交，等待审批。");
+      await loadAccess();
+    } catch (err) {
+      setAccessError((err as Error).message);
+    } finally {
+      setWorkingId("");
+    }
+  }
+
+  async function cancelRequest(id: string) {
+    setWorkingId(id);
+    setAccessError("");
+    setAccessNotice("");
+    try {
+      await api.cancelAccessRequest(id);
+      setAccessNotice("申请已撤回。");
+      await loadAccess();
+    } catch (err) {
+      setAccessError((err as Error).message);
+    } finally {
+      setWorkingId("");
+    }
+  }
+
+  async function resendVerify() {
+    setVerifyBusy(true);
+    setVerifyError("");
+    setVerifyNotice("");
+    try {
+      await api.resendEmail();
+      setVerifyNotice("验证码已发送，请查收邮箱。");
+    } catch (err) {
+      setVerifyError((err as Error).message);
+    } finally {
+      setVerifyBusy(false);
+    }
+  }
+
+  async function submitVerify(event: FormEvent) {
+    event.preventDefault();
+    setVerifyBusy(true);
+    setVerifyError("");
+    setVerifyNotice("");
+    try {
+      await api.verifyEmail(verifyCode.trim());
+      const payload = await api.me();
+      onUserChange(payload.user);
+      setVerifyOpen(false);
+      setVerifyCode("");
+    } catch (err) {
+      setVerifyError((err as Error).message);
+    } finally {
+      setVerifyBusy(false);
+    }
+  }
+
+  function openAccess() {
+    setAccessError("");
+    setAccessNotice("");
+    setAccessOpen(true);
+    void loadAccess();
+  }
+
+  function openVerify() {
+    setVerifyError("");
+    setVerifyNotice("");
+    setVerifyOpen(true);
+  }
+
+  const statusText: Record<string, string> = {
+    pending: "待处理",
+    approved: "已通过",
+    rejected: "已拒绝",
+    cancelled: "已撤回",
+  };
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -438,7 +552,7 @@ function Portal({ user, apps, busy, onLogout }: PortalProps) {
               <span className="avatar">{initial}</span>
               <span className="who">
                 <strong>{displayName}</strong>
-                <small>{user.email}</small>
+                <small>{user.email || user.username}</small>
               </span>
               <span className="chevron" aria-hidden="true">
                 <ChevronDownIcon />
@@ -450,7 +564,7 @@ function Portal({ user, apps, busy, onLogout }: PortalProps) {
                   <span className="avatar large">{initial}</span>
                   <span className="who">
                     <strong>{displayName}</strong>
-                    <small>{user.email}</small>
+                    <small>{user.email || user.username}</small>
                   </span>
                 </div>
                 <div className="dropdown-sep" />
@@ -481,10 +595,21 @@ function Portal({ user, apps, busy, onLogout }: PortalProps) {
       </header>
 
       <main className="stage">
+        {user.email && !user.email_verified && (
+          <div className="verify-banner glass">
+            <span>邮箱尚未验证（{user.email}），验证后才能使用邮箱找回密码。</span>
+            <button type="button" className="glass-btn" onClick={openVerify}>
+              去验证
+            </button>
+          </div>
+        )}
         <section className="apps">
           <header className="section-head">
             <h2>我的应用</h2>
             <span className="count glass">{String(apps.length).padStart(2, "0")}</span>
+            <button type="button" className="access-trigger glass" onClick={openAccess}>
+              申请应用
+            </button>
             <span className="usage">点击卡片进入对应应用 →</span>
           </header>
 
@@ -536,6 +661,152 @@ function Portal({ user, apps, busy, onLogout }: PortalProps) {
           <span>© {new Date().getFullYear()} AIMS</span>
         </footer>
       </main>
+
+      {accessOpen && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setAccessOpen(false);
+          }}
+        >
+          <div className="modal glass" role="dialog" aria-modal="true" aria-label="申请应用访问">
+            <div className="modal-head">
+              <div>
+                <h3>申请应用访问</h3>
+                <p>提交后由门户管理应用审批，审批通过后自动出现在“我的应用”。</p>
+              </div>
+              <button
+                type="button"
+                className="modal-close"
+                aria-label="关闭"
+                onClick={() => setAccessOpen(false)}
+              >
+                ×
+              </button>
+            </div>
+            {accessError && <div className="alert">{accessError}</div>}
+            {accessNotice && <div className="note">{accessNotice}</div>}
+
+            <div className="modal-section-title">可申请的应用</div>
+            {available.length === 0 ? (
+              <div className="empty compact">
+                <span>暂无可申请的应用</span>
+              </div>
+            ) : (
+              <div className="access-list">
+                {available.map((app) => (
+                  <div className="access-row" key={app.id}>
+                    <div className="access-info">
+                      <strong>{app.name}</strong>
+                      <small>{hostOf(app.home_url)}</small>
+                    </div>
+                    {app.request_status === "pending" && app.request_id ? (
+                      <div className="access-actions">
+                        <span className="status-tag pending">待处理</span>
+                        <button
+                          type="button"
+                          className="glass-btn"
+                          disabled={workingId === app.request_id}
+                          onClick={() => void cancelRequest(app.request_id as string)}
+                        >
+                          撤回
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="glass-btn primary"
+                        disabled={workingId === app.id}
+                        onClick={() => void requestAccess(app.id)}
+                      >
+                        {workingId === app.id ? "提交中…" : "申请访问"}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="modal-section-title">我的申请</div>
+            {requests.length === 0 ? (
+              <div className="empty compact">
+                <span>暂无申请记录</span>
+              </div>
+            ) : (
+              <div className="access-list">
+                {requests.map((item) => (
+                  <div className="access-row" key={item.id}>
+                    <div className="access-info">
+                      <strong>{item.app_name}</strong>
+                      <small>
+                        {new Date(item.created_at).toLocaleString()}
+                        {item.review_note ? ` · 审批备注：${item.review_note}` : ""}
+                      </small>
+                    </div>
+                    <span className={`status-tag ${item.status}`}>
+                      {statusText[item.status] ?? item.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {verifyOpen && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setVerifyOpen(false);
+          }}
+        >
+          <div className="modal glass narrow" role="dialog" aria-modal="true" aria-label="验证邮箱">
+            <div className="modal-head">
+              <div>
+                <h3>验证邮箱</h3>
+                <p>验证码将发送至 {user.email || "当前账号邮箱"}，10 分钟内有效。</p>
+              </div>
+              <button
+                type="button"
+                className="modal-close"
+                aria-label="关闭"
+                onClick={() => setVerifyOpen(false)}
+              >
+                ×
+              </button>
+            </div>
+            {verifyError && <div className="alert">{verifyError}</div>}
+            {verifyNotice && <div className="note">{verifyNotice}</div>}
+            <form className="verify-form" onSubmit={(event) => void submitVerify(event)}>
+              <input
+                className="code-input"
+                value={verifyCode}
+                onChange={(event) => setVerifyCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="6 位验证码"
+                maxLength={6}
+              />
+              <div className="verify-actions">
+                <button
+                  type="button"
+                  className="glass-btn"
+                  disabled={verifyBusy}
+                  onClick={() => void resendVerify()}
+                >
+                  发送验证码
+                </button>
+                <button type="submit" className="glass-btn primary" disabled={verifyBusy || verifyCode.length !== 6}>
+                  {verifyBusy ? "处理中…" : "验证邮箱"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -632,7 +903,7 @@ function ChangePasswordPage() {
             <span className="avatar">{initial}</span>
             <span className="who">
               <strong>{displayName}</strong>
-              <small>{user.email}</small>
+              <small>{user.email || user.username}</small>
             </span>
           </span>
           <a className="glass-btn back-link" href="/account">
@@ -1107,7 +1378,15 @@ export default function App() {
   if (page === "account") {
     if (checking) return <Boot />;
     if (!user) return null;
-    return <Portal user={user} apps={apps} busy={busy} onLogout={handleLogout} />;
+    return (
+      <Portal
+        user={user}
+        apps={apps}
+        busy={busy}
+        onLogout={handleLogout}
+        onUserChange={setUser}
+      />
+    );
   }
 
   const isRegister = mode === "register";
