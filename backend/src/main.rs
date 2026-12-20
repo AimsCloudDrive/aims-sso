@@ -1,5 +1,6 @@
 mod config;
 mod error;
+mod mailer;
 mod models;
 mod routes;
 mod security;
@@ -7,6 +8,7 @@ mod session;
 mod state;
 
 use crate::config::Config;
+use crate::mailer::Mailer;
 use crate::models::{now_ms, OAuthClient, User};
 use crate::state::AppState;
 use axum::routing::{get, post};
@@ -34,9 +36,11 @@ async fn main() -> anyhow::Result<()> {
     ensure_indexes(&db).await?;
     seed_client(&cfg, &db).await?;
 
+    let mailer = Arc::new(Mailer::new(&cfg)?);
     let state = AppState {
         db,
         cfg: Arc::new(cfg),
+        mailer,
     };
     let app = build_router(state.clone());
     let listener = tokio::net::TcpListener::bind(&state.cfg.bind_addr).await?;
@@ -52,6 +56,10 @@ fn build_router(state: AppState) -> Router {
         .route("/auth/login", post(routes::auth::login))
         .route("/auth/logout", post(routes::auth::logout))
         .route("/auth/me", get(routes::auth::me))
+        .route("/auth/password/forgot", post(routes::auth::forgot_password))
+        .route("/auth/password/verify", post(routes::auth::verify_reset_code))
+        .route("/auth/password/reset", post(routes::auth::reset_password))
+        .route("/auth/password/change", post(routes::auth::change_password))
         .route("/apps", get(routes::apps::list));
 
     let static_dir = state.cfg.static_dir.clone();
@@ -96,6 +104,10 @@ async fn ensure_indexes(db: &Database) -> anyhow::Result<()> {
         .await?;
 
     db.collection::<crate::models::OAuthCode>("oauth_codes")
+        .create_index(IndexModel::builder().keys(doc! { "expires_at": 1 }).build())
+        .await?;
+
+    db.collection::<crate::models::PasswordResetToken>("password_reset_tokens")
         .create_index(IndexModel::builder().keys(doc! { "expires_at": 1 }).build())
         .await?;
 

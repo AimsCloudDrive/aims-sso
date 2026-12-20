@@ -26,6 +26,29 @@ pub struct Session {
     pub expires_at: i64,
 }
 
+/// 忘记密码邮箱验证码，_id 为规范化后的邮箱。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasswordReset {
+    #[serde(rename = "_id")]
+    pub id: String,
+    pub user_id: String,
+    pub code_hash: String,
+    pub expires_at: i64,
+    pub attempts: i32,
+    pub last_sent_at: i64,
+}
+
+/// 验证码通过后签发的一次性重置凭证，_id 为 sha256(token)。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasswordResetToken {
+    #[serde(rename = "_id")]
+    pub id: String,
+    pub user_id: String,
+    pub email: String,
+    pub expires_at: i64,
+    pub used: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OAuthCode {
     #[serde(rename = "_id")]
@@ -84,6 +107,30 @@ pub struct LoginInput {
     #[serde(alias = "email")]
     pub account: String,
     pub password: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ForgotPasswordInput {
+    pub email: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VerifyResetCodeInput {
+    pub email: String,
+    pub code: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ResetPasswordInput {
+    pub email: String,
+    pub token: String,
+    pub password: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChangePasswordInput {
+    pub current_password: String,
+    pub new_password: String,
 }
 
 #[derive(Debug, Serialize)]

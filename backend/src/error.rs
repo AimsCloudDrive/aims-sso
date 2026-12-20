@@ -7,6 +7,7 @@ pub enum ApiError {
     BadRequest(String),
     Unauthorized,
     Conflict(String),
+    TooManyRequests(String),
     Internal(String),
 }
 
@@ -32,6 +33,7 @@ impl IntoResponse for ApiError {
                 "未登录或会话已过期".to_string(),
             ),
             ApiError::Conflict(message) => (StatusCode::CONFLICT, message),
+            ApiError::TooManyRequests(message) => (StatusCode::TOO_MANY_REQUESTS, message),
             ApiError::Internal(message) => {
                 tracing::error!(%message, "内部错误");
                 (StatusCode::INTERNAL_SERVER_ERROR, message)

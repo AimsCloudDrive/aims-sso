@@ -77,3 +77,20 @@ pub async fn destroy_session(db: &mongodb::Database, token: &str) {
         .delete_one(doc! { "_id": sha256_hex(token) })
         .await;
 }
+
+/// 销毁某个用户的全部会话（例如重置密码后强制重新登录）。
+pub async fn destroy_user_sessions(db: &mongodb::Database, user_id: &str) {
+    let sessions: Collection<Session> = db.collection("sessions");
+    let _ = sessions.delete_many(doc! { "user_id": user_id }).await;
+}
+
+/// 销毁某个用户除当前会话外的其他会话。
+pub async fn destroy_other_sessions(db: &mongodb::Database, user_id: &str, keep_token: &str) {
+    let sessions: Collection<Session> = db.collection("sessions");
+    let _ = sessions
+        .delete_many(doc! {
+            "user_id": user_id,
+            "_id": { "$ne": sha256_hex(keep_token) },
+        })
+        .await;
+}

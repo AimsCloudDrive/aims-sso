@@ -57,4 +57,28 @@ export const api = {
   logout() {
     return request<{ ok: boolean }>("/auth/logout", { method: "POST" });
   },
+  forgotPassword(email: string) {
+    return request<{ ok: boolean }>("/auth/password/forgot", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
+  },
+  verifyResetCode(email: string, code: string) {
+    return request<{ token: string }>("/auth/password/verify", {
+      method: "POST",
+      body: JSON.stringify({ email, code }),
+    });
+  },
+  resetPassword(email: string, token: string, password: string) {
+    return request<{ ok: boolean }>("/auth/password/reset", {
+      method: "POST",
+      body: JSON.stringify({ email, token, password }),
+    });
+  },
+  changePassword(currentPassword: string, newPassword: string) {
+    return request<{ ok: boolean }>("/auth/password/change", {
+      method: "POST",
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    });
+  },
 };

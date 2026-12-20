@@ -15,6 +15,13 @@ pub struct Config {
     pub seed_client_secret: String,
     pub seed_redirect_uris: Vec<String>,
     pub seed_client_home_url: Option<String>,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub smtp_username: String,
+    pub smtp_password: String,
+    pub smtp_from: String,
+    pub smtp_tls: bool,
+    pub reset_code_ttl_minutes: i64,
 }
 
 fn required(name: &str) -> Result<String> {
@@ -44,6 +51,14 @@ impl Config {
             .filter(|value| !value.is_empty())
             .collect::<Vec<_>>();
 
+        let smtp_port = optional("SMTP_PORT", "587")
+            .parse::<u16>()
+            .context("SMTP_PORT 必须是数字")?;
+        let reset_code_ttl_minutes = optional("RESET_CODE_TTL_MINUTES", "10")
+            .parse::<i64>()
+            .context("RESET_CODE_TTL_MINUTES 必须是数字")?
+            .clamp(1, 60);
+
         Ok(Self {
             bind_addr: optional("BIND_ADDR", "0.0.0.0:8081"),
             public_base_url: optional("PUBLIC_BASE_URL", "http://localhost:8081")
@@ -62,6 +77,13 @@ impl Config {
                 .ok()
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty()),
+            smtp_host: optional("SMTP_HOST", ""),
+            smtp_port,
+            smtp_username: optional("SMTP_USERNAME", ""),
+            smtp_password: optional("SMTP_PASSWORD", ""),
+            smtp_from: optional("SMTP_FROM", "AIMS 统一门户 <no-reply@example.com>"),
+            smtp_tls: optional("SMTP_TLS", "true") != "false",
+            reset_code_ttl_minutes,
         })
     }
 }

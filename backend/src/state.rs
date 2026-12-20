@@ -1,7 +1,10 @@
 use crate::config::Config;
+use crate::mailer::Mailer;
+use std::sync::Arc;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct AppState {
     pub db: mongodb::Database,
-    pub cfg: std::sync::Arc<Config>,
+    pub cfg: Arc<Config>,
+    pub mailer: Arc<Mailer>,
 }

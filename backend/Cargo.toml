@@ -11,6 +11,7 @@ base64 = "0.22"
 chrono = "0.4"
 dotenvy = "0.15"
 jsonwebtoken = "9"
+lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls-tls"] }
 mongodb = "=3.4.1"
 rand = "0.8"
 serde = { version = "1", features = ["derive"] }
