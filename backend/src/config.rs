@@ -24,6 +24,8 @@ pub struct Config {
     pub reset_code_ttl_minutes: i64,
     pub patrol_base_url: String,
     pub patrol_origin: String,
+    pub llm_console_base_url: String,
+    pub llm_console_client_secret: String,
     pub access_token_ttl_minutes: i64,
     pub refresh_token_ttl_days: i64,
     pub audit_retention_days: i64,
@@ -120,6 +122,10 @@ impl Config {
             reset_code_ttl_minutes,
             patrol_base_url,
             patrol_origin,
+            llm_console_base_url: optional("LLM_CONSOLE_BASE_URL", "")
+                .trim_end_matches('/')
+                .to_string(),
+            llm_console_client_secret: optional("LLM_CONSOLE_CLIENT_SECRET", ""),
             access_token_ttl_minutes: parse_i64("ACCESS_TOKEN_TTL_MINUTES", "15")?.clamp(1, 240),
             refresh_token_ttl_days: parse_i64("REFRESH_TOKEN_TTL_DAYS", "7")?.clamp(1, 90),
             audit_retention_days: parse_i64("AUDIT_RETENTION_DAYS", "180")?.clamp(1, 3650),
@@ -139,6 +145,8 @@ pub struct CliConfig {
     pub mongodb_uri: String,
     pub mongodb_db: String,
     pub patrol_base_url: String,
+    pub llm_console_base_url: String,
+    pub llm_console_client_secret: String,
 }
 
 impl CliConfig {
@@ -149,6 +157,10 @@ impl CliConfig {
             patrol_base_url: optional("PATROL_BASE_URL", "http://localhost:5174")
                 .trim_end_matches('/')
                 .to_string(),
+            llm_console_base_url: optional("LLM_CONSOLE_BASE_URL", "")
+                .trim_end_matches('/')
+                .to_string(),
+            llm_console_client_secret: optional("LLM_CONSOLE_CLIENT_SECRET", ""),
         }
     }
 }

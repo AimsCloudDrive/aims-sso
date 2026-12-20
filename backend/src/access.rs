@@ -4,6 +4,7 @@ use mongodb::Collection;
 use uuid::Uuid;
 
 pub const PATROL_CLIENT_ID: &str = "aims-patrol";
+pub const LLM_CONSOLE_CLIENT_ID: &str = "llm-console";
 pub const ADMIN_USERNAME: &str = "admin";
 
 pub fn derive_home(redirect_uris: &[String]) -> Option<String> {

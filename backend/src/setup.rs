@@ -1,4 +1,4 @@
-use crate::access::{self, PATROL_CLIENT_ID};
+use crate::access::{self, ADMIN_USERNAME, LLM_CONSOLE_CLIENT_ID, PATROL_CLIENT_ID};
 use crate::config::Config;
 use crate::models::{
     now_ms, AppGrant, AuditLog, OAuthClient, RefreshToken, Settings, User,
@@ -260,6 +260,57 @@ pub async fn ensure_system_client(db: &Database, base_url: &str) -> anyhow::Resu
         )
         .upsert(true)
         .await?;
+    Ok(())
+}
+
+/// 确保 LLM 推理服务管理平台作为受限系统应用存在：默认不可访问、仅授予 admin。
+/// 仅在同时配置了 `LLM_CONSOLE_BASE_URL` 与 `LLM_CONSOLE_CLIENT_SECRET` 时启用。
+pub async fn ensure_llm_console_client(
+    db: &Database,
+    base_url: &str,
+    client_secret: &str,
+) -> anyhow::Result<()> {
+    let base = base_url.trim().trim_end_matches('/');
+    let secret = client_secret.trim();
+    if base.is_empty() || secret.is_empty() {
+        return Ok(());
+    }
+    let redirect = format!("{base}/auth/callback");
+    let now = now_ms();
+    let clients: Collection<OAuthClient> = db.collection("clients");
+    clients
+        .update_one(
+            doc! { "_id": LLM_CONSOLE_CLIENT_ID },
+            doc! {
+                "$set": {
+                    "name": "LLM 推理服务管理平台",
+                    "client_type": "confidential",
+                    "secret_hash": security::sha256_hex(secret),
+                    "redirect_uris": [redirect],
+                    "home_url": base,
+                    "enabled": true,
+                    "default_accessible": false,
+                    "is_system": true,
+                    "updated_at": now,
+                },
+                "$setOnInsert": { "created_at": now },
+            },
+        )
+        .upsert(true)
+        .await?;
+
+    // 系统应用保护：只保留 admin 的授权。
+    let users: Collection<User> = db.collection("users");
+    if let Some(admin) = users.find_one(doc! { "username": ADMIN_USERNAME }).await? {
+        let grants: Collection<AppGrant> = db.collection("app_grants");
+        grants
+            .delete_many(doc! {
+                "app_id": LLM_CONSOLE_CLIENT_ID,
+                "user_id": { "$ne": &admin.id },
+            })
+            .await?;
+        let _ = access::grant_app(db, &admin.id, LLM_CONSOLE_CLIENT_ID, "system", None).await?;
+    }
     Ok(())
 }
 

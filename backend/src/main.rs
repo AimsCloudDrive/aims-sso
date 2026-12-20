@@ -46,6 +46,12 @@ async fn main() -> anyhow::Result<()> {
     setup::ensure_indexes(&db, cfg.audit_retention_days).await?;
     setup::run_migrations(&db).await?;
     setup::ensure_system_client(&db, &cfg.patrol_base_url).await?;
+    setup::ensure_llm_console_client(
+        &db,
+        &cfg.llm_console_base_url,
+        &cfg.llm_console_client_secret,
+    )
+    .await?;
     setup::seed_client(&cfg, &db).await?;
 
     let mailer = Arc::new(Mailer::new(&cfg)?);

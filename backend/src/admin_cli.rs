@@ -132,6 +132,12 @@ fn print_password(command: &str, password: &str) {
 
 async fn admin_init(db: &Database, cli: &CliConfig) -> Result<()> {
     setup::ensure_system_client(db, &cli.patrol_base_url).await?;
+    setup::ensure_llm_console_client(
+        db,
+        &cli.llm_console_base_url,
+        &cli.llm_console_client_secret,
+    )
+    .await?;
     let mut created = false;
     let mut new_password = None;
     let admin = match find_admin(db).await? {
@@ -200,6 +206,12 @@ async fn admin_reset_access(db: &Database, cli: &CliConfig) -> Result<()> {
         )
         .await?;
     setup::ensure_system_client(db, &cli.patrol_base_url).await?;
+    setup::ensure_llm_console_client(
+        db,
+        &cli.llm_console_base_url,
+        &cli.llm_console_client_secret,
+    )
+    .await?;
     let count = reset_admin_grants(db, &admin.id).await?;
     audit_cli(
         db,
@@ -214,6 +226,12 @@ async fn admin_reset_access(db: &Database, cli: &CliConfig) -> Result<()> {
 
 async fn admin_reset_all(db: &Database, cli: &CliConfig) -> Result<()> {
     setup::ensure_system_client(db, &cli.patrol_base_url).await?;
+    setup::ensure_llm_console_client(
+        db,
+        &cli.llm_console_base_url,
+        &cli.llm_console_client_secret,
+    )
+    .await?;
     let password = security::random_password();
     let admin = match find_admin(db).await? {
         Some(admin) => {
