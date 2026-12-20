@@ -249,20 +249,18 @@ pub struct LoginInput {
 
 #[derive(Debug, Deserialize)]
 pub struct ForgotPasswordInput {
+    pub account: String,
     pub email: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct VerifyResetCodeInput {
-    pub email: String,
-    pub code: String,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ResetPasswordInput {
+    pub account: String,
     pub email: String,
-    pub token: String,
+    /// RSA-OAEP(SHA-256) 加密后的新密码，Base64 编码。
+    #[serde(alias = "encrypted_password")]
     pub password: String,
+    pub code: String,
 }
 
 #[derive(Debug, Deserialize)]

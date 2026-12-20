@@ -49,11 +49,15 @@ async fn main() -> anyhow::Result<()> {
     setup::seed_client(&cfg, &db).await?;
 
     let mailer = Arc::new(Mailer::new(&cfg)?);
+    let password_cipher = Arc::new(
+        tokio::task::spawn_blocking(security::PasswordCipher::generate).await??,
+    );
     let state = AppState {
         db,
         cfg: Arc::new(cfg),
         mailer,
         limiter: Arc::new(RateLimiter::new()),
+        password_cipher,
     };
     let app = build_router(state.clone());
     let listener = tokio::net::TcpListener::bind(&state.cfg.bind_addr).await?;
@@ -69,8 +73,8 @@ fn build_router(state: AppState) -> Router {
         .route("/auth/login", post(routes::auth::login))
         .route("/auth/logout", post(routes::auth::logout))
         .route("/auth/me", get(routes::auth::me))
+        .route("/auth/password/public-key", get(routes::auth::password_public_key))
         .route("/auth/password/forgot", post(routes::auth::forgot_password))
-        .route("/auth/password/verify", post(routes::auth::verify_reset_code))
         .route("/auth/password/reset", post(routes::auth::reset_password))
         .route("/auth/password/change", post(routes::auth::change_password))
         .route("/auth/email/verify", post(routes::auth::verify_email))

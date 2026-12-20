@@ -3,8 +3,7 @@ use crate::audit::{self, request_ip, user_agent, AuditEntry, SOURCE_SSO};
 use crate::error::ApiError;
 use crate::models::{
     now_ms, AuthResponse, ChangePasswordInput, EmailVerification, ForgotPasswordInput, LoginInput,
-    PasswordReset, PasswordResetToken, RegisterInput, ResetPasswordInput, User, VerifyEmailInput,
-    VerifyResetCodeInput,
+    PasswordReset, RegisterInput, ResetPasswordInput, User, VerifyEmailInput,
 };
 use crate::security;
 use crate::session::{self, read_cookie, session_cookie, SESSION_COOKIE};
@@ -19,7 +18,6 @@ use mongodb::Collection;
 use rand::Rng;
 use serde_json::json;
 
-const RESET_TOKEN_TTL_MS: i64 = 15 * 60 * 1000;
 const RESET_RESEND_INTERVAL_MS: i64 = 60 * 1000;
 const RESET_MAX_ATTEMPTS: i32 = 5;
 
@@ -373,19 +371,95 @@ pub async fn me(
     Ok(Json(AuthResponse { user: (&user).into() }))
 }
 
-/// POST /api/auth/password/forgot：向已验证的注册邮箱发送 6 位验证码。
+async fn lookup_reset_user(
+    state: &AppState,
+    account: &str,
+    email: &str,
+) -> Result<Option<User>, ApiError> {
+    let users: Collection<User> = state.db.collection("users");
+    Ok(users
+        .find_one(doc! { "username": account, "email": email })
+        .await?)
+}
+
+async fn validate_reset_user(
+    state: &AppState,
+    headers: &HeaderMap,
+    action: &str,
+    account: &str,
+    email: &str,
+) -> Result<User, ApiError> {
+    let Some(user) = lookup_reset_user(state, account, email).await? else {
+        audit_auth(
+            state,
+            headers,
+            action,
+            "failure",
+            None,
+            Some(account.to_string()),
+            Some(json!({ "reason": "not_found", "email": email })),
+        )
+        .await;
+        return Err(ApiError::BadRequest("该账号和邮箱没有注册".to_string()));
+    };
+    if user.disabled {
+        audit_auth(
+            state,
+            headers,
+            action,
+            "failure",
+            Some(&user),
+            None,
+            Some(json!({ "reason": "disabled" })),
+        )
+        .await;
+        return Err(ApiError::Forbidden("账号已被禁用".to_string()));
+    }
+    if !user.email_verified {
+        audit_auth(
+            state,
+            headers,
+            action,
+            "failure",
+            Some(&user),
+            None,
+            Some(json!({ "reason": "email_unverified" })),
+        )
+        .await;
+        return Err(ApiError::BadRequest(
+            "请先登录门户完成邮箱验证后再找回密码".to_string(),
+        ));
+    }
+    Ok(user)
+}
+
+/// GET /api/auth/password/public-key：返回用于加密新密码的 RSA-OAEP 公钥（SPKI Base64）。
+pub async fn password_public_key(
+    State(state): State<AppState>,
+) -> Json<serde_json::Value> {
+    Json(json!({
+        "algorithm": "RSA-OAEP-256",
+        "public_key": state.password_cipher.public_key_spki_base64(),
+    }))
+}
+
+/// POST /api/auth/password/forgot：校验账号 + 邮箱匹配后向注册邮箱发送 6 位验证码。
 pub async fn forgot_password(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(input): Json<ForgotPasswordInput>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let account = input.account.trim().to_string();
     let email = normalize_email(&input.email);
+    if account.is_empty() {
+        return Err(ApiError::BadRequest("请输入账号".to_string()));
+    }
     if !valid_email(&email) {
         return Err(ApiError::BadRequest("邮箱格式不正确".to_string()));
     }
     let ip = request_ip(&headers, state.cfg.trust_proxy).unwrap_or_else(|| "unknown".to_string());
     if !state.limiter.check(
-        &format!("forgot:{ip}:{email}"),
+        &format!("forgot:{ip}:{}:{email}", account.to_lowercase()),
         state.cfg.rate_limit_login_per_minute,
         60,
     ) {
@@ -394,18 +468,14 @@ pub async fn forgot_password(
         ));
     }
 
-    let users: Collection<User> = state.db.collection("users");
-    let Some(user) = users.find_one(doc! { "email": &email }).await? else {
-        return Ok(Json(json!({ "ok": true })));
-    };
-    if user.disabled {
-        return Ok(Json(json!({ "ok": true })));
-    }
-    if !user.email_verified {
-        return Err(ApiError::BadRequest(
-            "请先登录门户完成邮箱验证后再找回密码".to_string(),
-        ));
-    }
+    let user = validate_reset_user(
+        &state,
+        &headers,
+        "auth.password.forgot",
+        &account,
+        &email,
+    )
+    .await?;
 
     let now = now_ms();
     let resets: Collection<PasswordReset> = state.db.collection("password_resets");
@@ -424,29 +494,48 @@ pub async fn forgot_password(
         "success",
         Some(&user),
         None,
-        None,
+        Some(json!({ "account": account, "email": email })),
     )
     .await;
     Ok(Json(json!({ "ok": true })))
 }
 
-/// POST /api/auth/password/verify：校验邮箱验证码，通过后签发一次性重置凭证。
-pub async fn verify_reset_code(
+/// POST /api/auth/password/reset：校验账号、邮箱、验证码及有效期后解密并更新新密码。
+pub async fn reset_password(
     State(state): State<AppState>,
-    Json(input): Json<VerifyResetCodeInput>,
+    headers: HeaderMap,
+    Json(input): Json<ResetPasswordInput>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let account = input.account.trim().to_string();
     let email = normalize_email(&input.email);
     let code = input.code.trim().to_string();
+    if account.is_empty() {
+        return Err(ApiError::BadRequest("请输入账号".to_string()));
+    }
+    if !valid_email(&email) {
+        return Err(ApiError::BadRequest("邮箱格式不正确".to_string()));
+    }
     if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
         return Err(ApiError::BadRequest("请输入 6 位数字验证码".to_string()));
     }
+
+    let user = validate_reset_user(
+        &state,
+        &headers,
+        "auth.password.reset",
+        &account,
+        &email,
+    )
+    .await?;
 
     let resets: Collection<PasswordReset> = state.db.collection("password_resets");
     let Some(record) = resets.find_one(doc! { "_id": &email }).await? else {
         return Err(ApiError::BadRequest("验证码已失效，请重新获取".to_string()));
     };
-
     let now = now_ms();
+    if record.user_id != user.id {
+        return Err(ApiError::BadRequest("验证码已失效，请重新获取".to_string()));
+    }
     if record.expires_at <= now {
         resets.delete_one(doc! { "_id": &email }).await?;
         return Err(ApiError::BadRequest("验证码已过期，请重新获取".to_string()));
@@ -461,59 +550,38 @@ pub async fn verify_reset_code(
         resets
             .update_one(doc! { "_id": &email }, doc! { "$inc": { "attempts": 1 } })
             .await?;
+        audit_auth(
+            &state,
+            &headers,
+            "auth.password.reset",
+            "failure",
+            Some(&user),
+            None,
+            Some(json!({ "reason": "bad_code" })),
+        )
+        .await;
         return Err(ApiError::BadRequest("验证码不正确".to_string()));
     }
 
-    let consumed = resets.delete_one(doc! { "_id": &email }).await?;
+    let password = state
+        .password_cipher
+        .decrypt(&input.password)
+        .map_err(|_| ApiError::BadRequest("新密码解密失败，请刷新页面后重试".to_string()))?;
+    if let Some(issue) = password_issue(&password) {
+        return Err(ApiError::BadRequest(issue.to_string()));
+    }
+
+    let consumed = resets
+        .delete_one(doc! {
+            "_id": &email,
+            "user_id": &user.id,
+            "code_hash": &record.code_hash,
+        })
+        .await?;
     if consumed.deleted_count == 0 {
         return Err(ApiError::BadRequest("验证码已失效，请重新获取".to_string()));
     }
 
-    let token = security::random_token(32);
-    let tokens: Collection<PasswordResetToken> = state.db.collection("password_reset_tokens");
-    let token_record = PasswordResetToken {
-        id: security::sha256_hex(&token),
-        user_id: record.user_id,
-        email,
-        expires_at: now + RESET_TOKEN_TTL_MS,
-        used: false,
-    };
-    tokens.insert_one(&token_record).await?;
-
-    Ok(Json(json!({ "token": token })))
-}
-
-/// POST /api/auth/password/reset：凭重置凭证设置新密码，并注销该用户全部会话。
-pub async fn reset_password(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(input): Json<ResetPasswordInput>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let email = normalize_email(&input.email);
-    if let Some(issue) = password_issue(&input.password) {
-        return Err(ApiError::BadRequest(issue.to_string()));
-    }
-
-    let token_id = security::sha256_hex(input.token.trim());
-    let tokens: Collection<PasswordResetToken> = state.db.collection("password_reset_tokens");
-    let Some(record) = tokens.find_one(doc! { "_id": &token_id }).await? else {
-        return Err(ApiError::BadRequest(
-            "验证已失效，请重新验证邮箱".to_string(),
-        ));
-    };
-    if record.used || record.expires_at <= now_ms() || record.email != email {
-        return Err(ApiError::BadRequest(
-            "验证已失效，请重新验证邮箱".to_string(),
-        ));
-    }
-    let consumed = tokens.delete_one(doc! { "_id": &token_id }).await?;
-    if consumed.deleted_count == 0 {
-        return Err(ApiError::BadRequest(
-            "验证已失效，请重新验证邮箱".to_string(),
-        ));
-    }
-
-    let password = input.password;
     let password_hash = tokio::task::spawn_blocking(move || security::hash_password(&password))
         .await
         .map_err(ApiError::internal)?
@@ -522,7 +590,7 @@ pub async fn reset_password(
     let users: Collection<User> = state.db.collection("users");
     let updated = users
         .update_one(
-            doc! { "_id": &record.user_id },
+            doc! { "_id": &user.id },
             doc! { "$set": { "password_hash": &password_hash, "updated_at": now_ms() } },
         )
         .await?;
@@ -530,19 +598,17 @@ pub async fn reset_password(
         return Err(ApiError::BadRequest("账号不存在".to_string()));
     }
 
-    session::destroy_user_sessions(&state.db, &record.user_id).await;
-    if let Ok(Some(user)) = users.find_one(doc! { "_id": &record.user_id }).await {
-        audit_auth(
-            &state,
-            &headers,
-            "auth.password.reset",
-            "success",
-            Some(&user),
-            None,
-            None,
-        )
-        .await;
-    }
+    session::destroy_user_sessions(&state.db, &user.id).await;
+    audit_auth(
+        &state,
+        &headers,
+        "auth.password.reset",
+        "success",
+        Some(&user),
+        None,
+        Some(json!({ "account": account, "email": email })),
+    )
+    .await;
     Ok(Json(json!({ "ok": true })))
 }
 

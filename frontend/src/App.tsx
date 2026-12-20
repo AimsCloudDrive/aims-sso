@@ -26,6 +26,35 @@ function passwordIssue(password: string): string | null {
   return null;
 }
 
+async function encryptPassword(plain: string, publicKeyBase64: string): Promise<string> {
+  if (!window.crypto?.subtle) {
+    throw new Error("当前环境不支持密码加密，请使用 HTTPS 访问门户");
+  }
+  const binary = atob(publicKeyBase64);
+  const keyBytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    keyBytes[index] = binary.charCodeAt(index);
+  }
+  const key = await window.crypto.subtle.importKey(
+    "spki",
+    keyBytes,
+    { name: "RSA-OAEP", hash: "SHA-256" },
+    false,
+    ["encrypt"],
+  );
+  const encrypted = await window.crypto.subtle.encrypt(
+    { name: "RSA-OAEP" },
+    key,
+    new TextEncoder().encode(plain),
+  );
+  const bytes = new Uint8Array(encrypted);
+  let result = "";
+  for (let index = 0; index < bytes.length; index += 1) {
+    result += String.fromCharCode(bytes[index]);
+  }
+  return btoa(result);
+}
+
 function passwordStrength(password: string) {
   if (!password) return { level: 0, label: "至少 8 位，包含字母与数字" };
   let score = 0;
@@ -1004,14 +1033,14 @@ function ChangePasswordPage() {
   );
 }
 
-const FORGOT_STEPS = ["验证邮箱", "输入验证码", "设置新密码"];
+const FORGOT_STEPS = ["验证账号", "重置密码"];
 const EMPTY_CODE = ["", "", "", "", "", ""];
 
 function ForgotPasswordPage() {
-  const [step, setStep] = useState<"email" | "code" | "password" | "done">("email");
+  const [step, setStep] = useState<"verify" | "reset" | "done">("verify");
+  const [account, setAccount] = useState("");
   const [email, setEmail] = useState("");
   const [codeDigits, setCodeDigits] = useState<string[]>(EMPTY_CODE);
-  const [resetToken, setResetToken] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -1027,12 +1056,11 @@ function ForgotPasswordPage() {
   }, [countdown]);
 
   const code = codeDigits.join("");
-  const activeIndex = step === "email" ? 0 : step === "code" ? 1 : 2;
+  const activeIndex = step === "verify" ? 0 : 1;
 
   function restart() {
-    setStep("email");
+    setStep("verify");
     setCodeDigits(EMPTY_CODE);
-    setResetToken("");
     setPassword("");
     setConfirm("");
     setError("");
@@ -1043,39 +1071,25 @@ function ForgotPasswordPage() {
     event?.preventDefault();
     setError("");
     setNotice("");
-    const target = email.trim();
-    if (!target) {
+    const targetAccount = account.trim();
+    const targetEmail = email.trim();
+    if (!targetAccount) {
+      setError("请输入账号");
+      return;
+    }
+    if (!targetEmail) {
       setError("请输入注册邮箱");
       return;
     }
     setBusy(true);
     try {
-      await api.forgotPassword(target);
-      setEmail(target);
-      setStep("code");
+      await api.forgotPassword(targetAccount, targetEmail);
+      setAccount(targetAccount);
+      setEmail(targetEmail);
+      setStep("reset");
       setCodeDigits(EMPTY_CODE);
       setCountdown(60);
-      setNotice("如果该邮箱已注册，验证码已发送，请注意查收（含垃圾邮件箱）。");
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleVerify(event: FormEvent) {
-    event.preventDefault();
-    if (code.length !== 6) {
-      setError("请输入 6 位验证码");
-      return;
-    }
-    setError("");
-    setNotice("");
-    setBusy(true);
-    try {
-      const payload = await api.verifyResetCode(email, code);
-      setResetToken(payload.token);
-      setStep("password");
+      setNotice("验证码已发送，请注意查收（含垃圾邮件箱）。");
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -1086,6 +1100,11 @@ function ForgotPasswordPage() {
   async function handleReset(event: FormEvent) {
     event.preventDefault();
     setError("");
+    setNotice("");
+    if (code.length !== 6) {
+      setError("请输入 6 位验证码");
+      return;
+    }
     const issue = passwordIssue(password);
     if (issue) {
       setError(issue);
@@ -1097,16 +1116,15 @@ function ForgotPasswordPage() {
     }
     setBusy(true);
     try {
-      await api.resetPassword(email, resetToken, password);
+      const keyPayload = await api.passwordPublicKey();
+      const encryptedPassword = await encryptPassword(password, keyPayload.public_key);
+      await api.resetPassword(account, email, encryptedPassword, code);
       setPassword("");
       setConfirm("");
+      setCodeDigits(EMPTY_CODE);
       setStep("done");
     } catch (err) {
-      const message = (err as Error).message;
-      if (message.includes("失效")) {
-        restart();
-      }
-      setError(message);
+      setError((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -1133,7 +1151,7 @@ function ForgotPasswordPage() {
           找回 <span className="grad inline">登录密码</span>
         </h1>
         <p className="auth-sub">
-          通过注册邮箱验证身份，验证成功即可设置新的登录密码，重新访问 AIMS 系列应用。
+          通过账号与注册邮箱验证身份，验证成功即可设置新的登录密码，重新访问 AIMS 系列应用。
         </p>
       </div>
 
@@ -1166,14 +1184,25 @@ function ForgotPasswordPage() {
                 ))}
               </div>
 
-              {step === "email" && (
+              {step === "verify" && (
                 <>
                   <header className="auth-head">
-                    <h2>验证注册邮箱</h2>
-                    <p>输入账号绑定的邮箱，我们会发送 6 位验证码</p>
+                    <h2>验证账号与邮箱</h2>
+                    <p>输入账号及其绑定的注册邮箱，我们会发送 6 位验证码</p>
                   </header>
                   {error && <div className="alert">{error}</div>}
                   <form onSubmit={handleSendCode}>
+                    <label>
+                      账号
+                      <input
+                        type="text"
+                        value={account}
+                        onChange={(event) => setAccount(event.target.value)}
+                        placeholder="请输入账号"
+                        autoComplete="username"
+                        required
+                      />
+                    </label>
                     <label>
                       注册邮箱
                       <input
@@ -1192,21 +1221,22 @@ function ForgotPasswordPage() {
                 </>
               )}
 
-              {step === "code" && (
+              {step === "reset" && (
                 <>
                   <header className="auth-head">
-                    <h2>输入邮箱验证码</h2>
+                    <h2>验证验证码并设置新密码</h2>
                     <p>
                       验证码已发送至 <strong className="email-highlight">{email}</strong>
+                      ，请为账号 <strong className="email-highlight">{account}</strong> 设置新密码
                     </p>
                   </header>
                   {notice && <div className="note">{notice}</div>}
                   {error && <div className="alert">{error}</div>}
-                  <form onSubmit={handleVerify}>
+                  <form onSubmit={handleReset}>
                     <CodeInput digits={codeDigits} onChange={setCodeDigits} disabled={busy} />
                     <div className="code-actions">
                       <button type="button" className="text-btn" onClick={restart} disabled={busy}>
-                        更换邮箱
+                        更换账号/邮箱
                       </button>
                       <button
                         type="button"
@@ -1217,24 +1247,6 @@ function ForgotPasswordPage() {
                         {countdown > 0 ? `${countdown}s 后重新发送` : "重新发送验证码"}
                       </button>
                     </div>
-                    <button className="primary" type="submit" disabled={busy || code.length !== 6}>
-                      {busy ? "验证中…" : "验证并继续"}
-                    </button>
-                  </form>
-                </>
-              )}
-
-              {step === "password" && (
-                <>
-                  <header className="auth-head">
-                    <h2>设置新密码</h2>
-                    <p>
-                      邮箱验证成功，请为 <strong className="email-highlight">{email}</strong>{" "}
-                      设置新密码
-                    </p>
-                  </header>
-                  {error && <div className="alert">{error}</div>}
-                  <form onSubmit={handleReset}>
                     <label>
                       新密码
                       <PasswordInput
@@ -1267,15 +1279,19 @@ function ForgotPasswordPage() {
                     {confirm && confirm !== password && (
                       <p className="field-hint error">两次输入的密码不一致</p>
                     )}
-                    <button className="primary" type="submit" disabled={busy}>
-                      {busy ? "更新中…" : "更新密码"}
+                    <button
+                      className="primary"
+                      type="submit"
+                      disabled={busy || code.length !== 6}
+                    >
+                      {busy ? "更新中…" : "验证并更新密码"}
                     </button>
                   </form>
                 </>
               )}
 
               <p className="switch">
-                <span>{step === "email" ? "想起密码了？" : "返回登录？"}</span>
+                <span>{step === "verify" ? "想起密码了？" : "返回登录？"}</span>
                 <a href="/login">返回登录</a>
               </p>
             </>

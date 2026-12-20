@@ -964,7 +964,7 @@ Content-Type: application/json
 
 4. **限速**
    - `/api/auth/login`：按 IP + 账号；
-   - `/api/auth/password/forgot`、`/api/auth/password/verify`：按邮箱 + IP；
+   - `/api/auth/password/forgot`、`/api/auth/password/reset`：按 IP + 账号 + 邮箱；
    - `/oauth/token`、`/oauth/access/check`、`/oauth/introspect`：按客户端 + IP；
    - `/api/audit/events`：按客户端；
    - `/api/patrol/step-up`：按用户 + IP，失败次数限制；
@@ -990,7 +990,10 @@ Content-Type: application/json
 7. **密码与邮箱**
    - 密码继续使用 Argon2id；
    - 新注册用户邮箱需验证；存量用户迁移为已验证；`admin` 无邮箱，只能 CLI 重置；
-   - 忘记密码验证码继续使用 6 位、限时、限尝试次数。
+   - 忘记密码必须先校验账号 + 邮箱唯一匹配正常用户：未匹配提示“该账号和邮箱没有注册”，禁用账号提示“账号已被禁用”，未验证邮箱需先登录验证；
+   - 发送验证码与重置密码均要求账号 + 邮箱；重置请求同时提交账号、邮箱、验证码和加密后的新密码；
+   - 新密码在浏览器使用服务端 RSA-OAEP（SHA-256，3072 位）公钥加密，服务端解密后再做密码策略校验与 Argon2id 哈希；密钥对仅保存在服务进程内存，重启后自动轮换；
+   - 验证码 6 位、限时、限尝试次数，校验有效期内且正确后才更新密码并注销该用户全部会话。
 
 ## 13. 部署与配置
 

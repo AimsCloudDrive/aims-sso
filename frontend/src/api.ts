@@ -103,22 +103,19 @@ export const api = {
   logout() {
     return request<{ ok: boolean }>("/auth/logout", { method: "POST" });
   },
-  forgotPassword(email: string) {
+  passwordPublicKey() {
+    return request<{ algorithm: string; public_key: string }>("/auth/password/public-key");
+  },
+  forgotPassword(account: string, email: string) {
     return request<{ ok: boolean }>("/auth/password/forgot", {
       method: "POST",
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ account, email }),
     });
   },
-  verifyResetCode(email: string, code: string) {
-    return request<{ token: string }>("/auth/password/verify", {
-      method: "POST",
-      body: JSON.stringify({ email, code }),
-    });
-  },
-  resetPassword(email: string, token: string, password: string) {
+  resetPassword(account: string, email: string, encryptedPassword: string, code: string) {
     return request<{ ok: boolean }>("/auth/password/reset", {
       method: "POST",
-      body: JSON.stringify({ email, token, password }),
+      body: JSON.stringify({ account, email, password: encryptedPassword, code }),
     });
   },
   changePassword(currentPassword: string, newPassword: string) {

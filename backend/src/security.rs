@@ -1,12 +1,51 @@
 use anyhow::Result;
 use argon2::password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::{Algorithm, Argon2, Params, Version};
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use jsonwebtoken::{decode, encode, Algorithm as JwtAlgorithm, DecodingKey, EncodingKey, Header, Validation};
 use rand::RngCore;
+use rsa::pkcs8::EncodePublicKey;
+use rsa::{Oaep, RsaPrivateKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+/// 忘记密码流程中用于前端加密新密码的 RSA-OAEP 密钥对（仅存在于服务进程内存）。
+pub struct PasswordCipher {
+    private_key: RsaPrivateKey,
+    public_key_spki_base64: String,
+}
+
+impl PasswordCipher {
+    pub fn generate() -> Result<Self> {
+        let mut rng = OsRng;
+        let private_key = RsaPrivateKey::new(&mut rng, 3072)
+            .map_err(|error| anyhow::anyhow!("生成密码加密密钥失败: {error}"))?;
+        let public_key = private_key
+            .to_public_key()
+            .to_public_key_der()
+            .map_err(|error| anyhow::anyhow!("导出密码加密公钥失败: {error}"))?;
+        Ok(Self {
+            private_key,
+            public_key_spki_base64: STANDARD.encode(public_key.as_bytes()),
+        })
+    }
+
+    pub fn public_key_spki_base64(&self) -> &str {
+        &self.public_key_spki_base64
+    }
+
+    pub fn decrypt(&self, ciphertext_base64: &str) -> Result<String> {
+        let ciphertext = STANDARD
+            .decode(ciphertext_base64.trim())
+            .map_err(|error| anyhow::anyhow!("密码密文格式错误: {error}"))?;
+        let plaintext = self
+            .private_key
+            .decrypt(Oaep::new::<Sha256>(), &ciphertext)
+            .map_err(|error| anyhow::anyhow!("密码解密失败: {error}"))?;
+        String::from_utf8(plaintext).map_err(|error| anyhow::anyhow!("密码编码无效: {error}"))
+    }
+}
 
 pub const ISSUER: &str = "aims-sso";
 
